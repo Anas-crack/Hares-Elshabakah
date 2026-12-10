@@ -60,7 +60,7 @@ class _WifiSettingsScreenState extends State<WifiSettingsScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(ok ? 'تم تحديث إعدادات الواي فاي بنجاح!' : 'تعذر حفظ الإعدادات'),
+          content: Text(ok ? 'تم تحديث إعدادات الواي فاي بنجاح!' : 'تعذر حفظ الإعدادات تلقائياً'),
         ),
       );
     }

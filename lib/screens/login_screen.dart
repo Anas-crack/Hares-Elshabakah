@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/router_models.dart';
+import '../services/lan_scanner_service.dart';
 import '../services/router_controller.dart';
+import '../widgets/ota_update_dialog.dart';
+import 'direct_bridge_screen.dart';
 import 'home_shell.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -23,35 +26,52 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSavedPrefs();
+    _initDefaults();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) OtaUpdateDialog.checkAndPrompt(context);
+    });
   }
 
-  Future<void> _loadSavedPrefs() async {
+  Future<void> _initDefaults() async {
     final prefs = await SharedPreferences.getInstance();
     final savedIp = prefs.getString('last_router_ip');
     final savedUser = prefs.getString('last_router_user');
-    if (savedIp != null && savedIp.isNotEmpty) _ipController.text = savedIp;
-    if (savedUser != null && savedUser.isNotEmpty) _userController.text = savedUser;
+    final detectedGw = await LanScannerService.detectGatewayIp();
+
+    if (mounted) {
+      _ipController.text = (savedIp != null && savedIp.isNotEmpty) ? savedIp : detectedGw;
+      if (savedUser != null && savedUser.isNotEmpty) _userController.text = savedUser;
+    }
   }
 
-  Future<void> _submit({bool isDemo = false}) async {
-    if (!isDemo && !(_formKey.currentState?.validate() ?? false)) return;
+  RouterCredentials _buildCredentials() {
+    return RouterCredentials(
+      ipAddress: _ipController.text.trim(),
+      username: _userController.text.trim(),
+      password: _passController.text,
+      brand: _selectedBrand,
+    );
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final controller = context.read<RouterController>();
-    final ok = await controller.login(
-      RouterCredentials(
-        ipAddress: _ipController.text.trim(),
-        username: _userController.text.trim(),
-        password: _passController.text,
-        brand: isDemo ? RouterBrand.demo : _selectedBrand,
-      ),
-    );
+    final ok = await controller.login(_buildCredentials());
 
     if (ok && mounted) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const HomeShell()),
       );
     }
+  }
+
+  void _openDirectBridge() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DirectBridgeScreen(credentials: _buildCredentials()),
+      ),
+    );
   }
 
   @override
@@ -76,18 +96,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         borderRadius: BorderRadius.circular(22),
                         child: Image.asset('assets/images/logo.png', width: 92, height: 92),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
                       const Text(
                         'حارس الشبكة',
                         style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Text(
-                        'أدخل بيانات الراوتر المكتوبة في ظهر الجهاز',
-                        style: TextStyle(color: Colors.blueGrey.shade200, fontSize: 13),
-                        textAlign: TextAlign.center,
+                        'الإصدار v${RouterController.appVersion}  •  تطوير أنس محمد',
+                        style: TextStyle(color: Colors.blueGrey.shade300, fontSize: 12),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 20),
                       TextFormField(
                         controller: _ipController,
                         textDirection: TextDirection.ltr,
@@ -133,7 +152,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           prefixIcon: Icon(Icons.devices_other),
                         ),
                         items: RouterBrand.values
-                            .where((b) => b != RouterBrand.demo)
                             .map((brand) => DropdownMenuItem(
                                   value: brand,
                                   child: Text(brand.arabicLabel, overflow: TextOverflow.ellipsis),
@@ -153,6 +171,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
                           ),
                           child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Icon(Icons.error_outline, color: Colors.redAccent),
                               const SizedBox(width: 10),
@@ -168,18 +187,22 @@ class _LoginScreenState extends State<LoginScreen> {
                         width: double.infinity,
                         height: 50,
                         child: FilledButton.icon(
-                          onPressed: controller.isLoading ? null : () => _submit(),
+                          onPressed: controller.isLoading ? null : _submit,
                           icon: controller.isLoading
                               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                               : const Icon(Icons.login),
                           label: const Text('اتصال بالراوتر', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      TextButton.icon(
-                        onPressed: controller.isLoading ? null : () => _submit(isDemo: true),
-                        icon: const Icon(Icons.science_outlined),
-                        label: const Text('تجربة التطبيق الآن (وضع تجريبي بدون راوتر)'),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: controller.isLoading ? null : _openDirectBridge,
+                          icon: const Icon(Icons.open_in_browser),
+                          label: const Text('التحكم المباشر بالراوتر (يعمل على كل الإصدارات)'),
+                        ),
                       ),
                     ],
                   ),

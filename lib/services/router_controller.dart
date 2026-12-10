@@ -3,23 +3,28 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/router_models.dart';
+import 'ota_update_service.dart';
 import 'router_adapter.dart';
 
 class RouterController extends ChangeNotifier {
-  static const String appVersion = '1.0.0';
+  static String get appVersion => OtaUpdateService.currentVersion;
   static const String developerName = 'أنس محمد (Anas Mohamed)';
 
   RouterAdapter? _adapter;
+  RouterCredentials? _lastCredentials;
   RouterStatus? _status;
   bool _isLoading = false;
   String? _errorMessage;
-  Map<String, double> _deviceQuotasGb = {}; // MAC -> Max GB
+  bool _bridgeFallbackAvailable = false;
+  Map<String, double> _deviceQuotasGb = {};
   Timer? _quotaWatchTimer;
 
   RouterStatus? get status => _status;
+  RouterCredentials? get lastCredentials => _lastCredentials;
   bool get isLoading => _isLoading;
   bool get isLoggedIn => _adapter != null && _status != null;
   String? get errorMessage => _errorMessage;
+  bool get bridgeFallbackAvailable => _bridgeFallbackAvailable;
 
   Future<void> _loadSavedQuotas() async {
     final prefs = await SharedPreferences.getInstance();
@@ -44,19 +49,20 @@ class RouterController extends ChangeNotifier {
     return RouterStatus(
       modelName: raw.modelName,
       routerIp: raw.routerIp,
+      resolvedBaseUrl: raw.resolvedBaseUrl,
       connectedDevices: updatedConnected,
       blockedDevices: raw.blockedDevices,
       wifiConfig: raw.wifiConfig,
       activeDnsProfile: raw.activeDnsProfile,
+      isDirectBridgeRecommended: raw.isDirectBridgeRecommended,
     );
   }
 
-  /// فحص حصص الجيجابايت وحظر أي جهاز (Wi-Fi أو Ethernet) يتجاوز حصته تلقائياً
   Future<void> _enforceQuotas() async {
     if (_adapter == null || _status == null) return;
     bool blockedAny = false;
     for (final device in _status!.connectedDevices) {
-      if (device.isQuotaExceeded) {
+      if (device.isQuotaExceeded && !device.macAddress.contains('يُقرأ')) {
         await _adapter!.blockDeviceByMac(
           device.macAddress,
           deviceName: '${device.name} (انتهت الحصة)',
@@ -73,7 +79,7 @@ class RouterController extends ChangeNotifier {
 
   void _startQuotaWatcher() {
     _quotaWatchTimer?.cancel();
-    _quotaWatchTimer = Timer.periodic(const Duration(seconds: 30), (_) async {
+    _quotaWatchTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
       if (_adapter == null) return;
       try {
         final fresh = await _adapter!.fetchStatus();
@@ -87,30 +93,38 @@ class RouterController extends ChangeNotifier {
   Future<bool> login(RouterCredentials credentials, {bool rememberIp = true}) async {
     _setLoading(true);
     _errorMessage = null;
+    _bridgeFallbackAvailable = false;
+    _lastCredentials = credentials;
+
     try {
       await _loadSavedQuotas();
-      final adapter = await RouterAdapterFactory.create(credentials);
-      final ok = await adapter.login();
-      if (!ok) {
-        _errorMessage = 'فشل تسجيل الدخول. تأكد من عنوان IP واسم المستخدم وكلمة المرور الموجودة خلف الراوتر.';
+      final created = await RouterAdapterFactory.create(credentials);
+      final loginResult = await created.adapter.login();
+
+      if (!loginResult.success) {
+        _errorMessage = loginResult.errorDetails ??
+            'فشل تسجيل الدخول. تأكد من عنوان IP واسم المستخدم وكلمة المرور الموجودة خلف الراوتر.';
+        _bridgeFallbackAvailable = loginResult.allowBridgeFallback;
         _setLoading(false);
         return false;
       }
-      _adapter = adapter;
-      final fresh = await adapter.fetchStatus();
+
+      _adapter = created.adapter;
+      final fresh = await created.adapter.fetchStatus();
       _status = _mergeQuotasIntoStatus(fresh);
       await _enforceQuotas();
       _startQuotaWatcher();
 
       if (rememberIp) {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('last_router_ip', credentials.ipAddress);
+        await prefs.setString('last_router_ip', credentials.cleanIp);
         await prefs.setString('last_router_user', credentials.username);
       }
       _setLoading(false);
       return true;
     } catch (e) {
-      _errorMessage = 'تعذر الاتصال بالراوتر (${credentials.ipAddress}). تأكد من اتصالك بشبكة الواي فاي المنزلية.';
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      _bridgeFallbackAvailable = true;
       _setLoading(false);
       return false;
     }
@@ -150,6 +164,7 @@ class RouterController extends ChangeNotifier {
       _status = RouterStatus(
         modelName: _status!.modelName,
         routerIp: _status!.routerIp,
+        resolvedBaseUrl: _status!.resolvedBaseUrl,
         connectedDevices: updatedList,
         blockedDevices: _status!.blockedDevices,
         wifiConfig: _status!.wifiConfig,
@@ -168,7 +183,7 @@ class RouterController extends ChangeNotifier {
       final fresh = await _adapter!.fetchStatus();
       _status = _mergeQuotasIntoStatus(fresh);
     } catch (_) {
-      _errorMessage = 'تعذر حظر الجهاز. تأكد من صلاحيات الأدمن.';
+      _errorMessage = 'تعذر حظر الجهاز تلقائياً. جرب حظره من تبويب "التحكم المباشر".';
     }
     _setLoading(false);
   }
@@ -196,7 +211,7 @@ class RouterController extends ChangeNotifier {
       _setLoading(false);
       return true;
     } catch (_) {
-      _errorMessage = 'تعذر حفظ إعدادات الواي فاي.';
+      _errorMessage = 'تعذر حفظ إعدادات الواي فاي تلقائياً. يمكنك تعديلها من تبويب "التحكم المباشر".';
       _setLoading(false);
       return false;
     }
@@ -212,7 +227,7 @@ class RouterController extends ChangeNotifier {
       _setLoading(false);
       return true;
     } catch (_) {
-      _errorMessage = 'تعذر تطبيق فلتر الحماية على الراوتر.';
+      _errorMessage = 'تعذر تطبيق فلتر الحماية تلقائياً.';
       _setLoading(false);
       return false;
     }

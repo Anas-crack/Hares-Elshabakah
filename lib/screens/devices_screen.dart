@@ -29,7 +29,7 @@ class DevicesScreen extends StatelessWidget {
       await context.read<RouterController>().blockDevice(device);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تم حظر ${device.name} عبر MAC Filter بنجاح')),
+          SnackBar(content: Text('تم إرسال أمر حظر ${device.name} عبر MAC Filter')),
         );
       }
     }

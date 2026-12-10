@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../services/ota_update_service.dart';
 import '../services/router_controller.dart';
+import '../widgets/ota_update_dialog.dart';
 import 'dashboard_screen.dart';
 import 'devices_screen.dart';
 import 'family_protection_screen.dart';
@@ -45,22 +47,33 @@ class _HomeShellState extends State<HomeShell> {
             const Text('حارس الشبكة'),
           ],
         ),
-        content: const Column(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('الإصدار: v${RouterController.appVersion}'),
-            SizedBox(height: 8),
-            Text('تطوير: ${RouterController.developerName}', style: TextStyle(fontWeight: FontWeight.bold)),
-            SizedBox(height: 8),
-            Text(
-              'تطبيق متكامل للتحكم في راوتر الإنترنت المنزلي، حظر الأجهزة، تحديد حصة الجيجابايت لكل جهاز، وحماية العائلة من المحتوى الإباحي.',
-              style: TextStyle(fontSize: 13),
+            const SizedBox(height: 6),
+            const Text('تطوير: ${RouterController.developerName}', style: TextStyle(fontWeight: FontWeight.bold)),
+            if (OtaUpdateService.isConfigured) ...[
+              const SizedBox(height: 6),
+              Text('مستودع التحديثات: ${OtaUpdateService.githubRepo}', style: const TextStyle(fontSize: 11)),
+            ],
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  OtaUpdateDialog.checkAndPrompt(context, showNoUpdateMessage: true);
+                },
+                icon: const Icon(Icons.system_update),
+                label: const Text('التحقق من التحديثات (OTA)'),
+              ),
             ),
           ],
         ),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
         ],
       ),
     );
@@ -97,7 +110,7 @@ class _HomeShellState extends State<HomeShell> {
             onPressed: controller.isLoading ? null : () => controller.refreshStatus(),
           ),
           IconButton(
-            tooltip: 'عن التطبيق والمطور',
+            tooltip: 'عن التطبيق والتحديثات',
             icon: const Icon(Icons.info_outline),
             onPressed: () => _showAboutDialog(context),
           ),

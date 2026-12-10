@@ -1,43 +1,46 @@
 import 'dart:convert';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
-import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import '../../models/router_models.dart';
+import '../lan_scanner_service.dart';
 import '../router_adapter.dart';
+import '../router_http_client.dart';
 
-/// محوّل راوترات TP-Link (Archer VR300 / VR400 / VR600 / TD-W8961N / Archer C)
 class TpLinkAdapter extends RouterAdapter {
   late final Dio _dio;
   late final CookieJar _cookieJar;
 
-  TpLinkAdapter(super.credentials) {
+  TpLinkAdapter(super.credentials, super.resolvedBaseUrl) {
     _cookieJar = CookieJar();
-    _dio = Dio(BaseOptions(
-      baseUrl: credentials.baseUrl,
-      connectTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 8),
-      headers: {'Referer': '${credentials.baseUrl}/'},
-      validateStatus: (status) => status != null && status < 500,
-    ));
-    _dio.interceptors.add(CookieManager(_cookieJar));
+    _dio = RouterHttpClient.createDio(resolvedBaseUrl, _cookieJar);
   }
 
   String _lines(List<String> items) => '${items.join('\r\n')}\r\n';
 
   @override
-  Future<bool> login() async {
-    final encodedAuth = base64Encode(utf8.encode('${credentials.username}:${credentials.password}'));
-    final res = await _dio.post(
-      '/cgi/login',
-      queryParameters: {
-        'UserName': credentials.username,
-        'Passwd': base64Encode(utf8.encode(credentials.password)),
-        'Action': '1',
-        'LoginStatus': '0',
-      },
-      options: Options(headers: {'Cookie': 'Authorization=Basic $encodedAuth'}),
+  Future<RouterLoginResult> login() async {
+    try {
+      final encodedAuth = base64Encode(utf8.encode('${credentials.username}:${credentials.password}'));
+      final res = await _dio.post(
+        '/cgi/login',
+        queryParameters: {
+          'UserName': credentials.username,
+          'Passwd': base64Encode(utf8.encode(credentials.password)),
+          'Action': '1',
+          'LoginStatus': '0',
+        },
+        options: Options(headers: {'Cookie': 'Authorization=Basic $encodedAuth'}),
+      );
+      if (res.statusCode == 200) {
+        return const RouterLoginResult(success: true);
+      }
+    } catch (_) {}
+
+    return const RouterLoginResult(
+      success: false,
+      allowBridgeFallback: true,
+      errorDetails: 'تعذر تسجيل الدخول التلقائي لراوتر TP-Link. يمكنك الدخول مباشرة عبر "التحكم المباشر بالراوتر".',
     );
-    return res.statusCode == 200;
   }
 
   @override
@@ -72,14 +75,19 @@ class TpLinkAdapter extends RouterAdapter {
       }
     } catch (_) {}
 
+    if (devices.isEmpty) {
+      devices.addAll(await LanScannerService.scanLocalSubnet(credentials.cleanIp));
+    }
+
     return RouterStatus(
       modelName: 'TP-Link Router',
-      routerIp: credentials.ipAddress,
+      routerIp: credentials.cleanIp,
+      resolvedBaseUrl: resolvedBaseUrl,
       connectedDevices: devices,
       blockedDevices: const [],
       wifiConfig: const WifiConfig(
-        band24: WifiBandConfig(enabled: true, ssid: 'TP-Link_2.4G', password: '', maxClients: 32),
-        band5: WifiBandConfig(enabled: true, ssid: 'TP-Link_5G', password: '', maxClients: 32),
+        band24: WifiBandConfig(enabled: true, ssid: '', password: '', maxClients: 32),
+        band5: WifiBandConfig(enabled: true, ssid: '', password: '', maxClients: 32),
       ),
       activeDnsProfile: DnsFilterProfile.presets.last,
     );

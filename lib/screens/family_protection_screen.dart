@@ -73,7 +73,7 @@ class FamilyProtectionScreen extends StatelessWidget {
                           SnackBar(
                             content: Text(ok
                                 ? 'تم تفعيل ${profile.name} على الراوتر بنجاح'
-                                : 'تعذر تعديل إعدادات DNS'),
+                                : 'تعذر تعديل إعدادات DNS تلقائياً'),
                           ),
                         );
                       }

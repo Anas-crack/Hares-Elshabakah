@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/router_controller.dart';
+import 'direct_bridge_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -36,7 +37,7 @@ class DashboardScreen extends StatelessWidget {
                       children: [
                         Text(status.modelName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 4),
-                        Text('IP الراوتر: ${status.routerIp}', style: TextStyle(color: Colors.blueGrey.shade200)),
+                        Text('IP: ${status.routerIp}', style: TextStyle(color: Colors.blueGrey.shade200)),
                       ],
                     ),
                   ),
@@ -54,7 +55,7 @@ class DashboardScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           GridView.count(
-            crossAxisCount: MediaQuery.of(context).size.width > 700 ? 4 : 2,
+            crossAxisCount: 2,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 12,
@@ -88,25 +89,23 @@ class DashboardScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          Card(
-            child: ListTile(
-              contentPadding: const EdgeInsets.all(16),
-              leading: Icon(
-                status.activeDnsProfile.blocksAdultContent ? Icons.verified_user : Icons.gpp_maybe,
-                color: status.activeDnsProfile.blocksAdultContent ? const Color(0xFF00E676) : Colors.amber,
-                size: 34,
-              ),
-              title: const Text('حماية العائلة ومنع المحتوى الإباحي', style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  status.activeDnsProfile.blocksAdultContent
-                      ? 'مفعلة عبر ${status.activeDnsProfile.name} (${status.activeDnsProfile.primaryDns})'
-                      : 'غير مفعلة حالياً — انتقل لتبويب الحماية لتفعيلها بضغطة زر',
-                ),
+          if (controller.lastCredentials != null)
+            Card(
+              child: ListTile(
+                contentPadding: const EdgeInsets.all(14),
+                leading: const Icon(Icons.admin_panel_settings, color: Color(0xFF00D2FF), size: 32),
+                title: const Text('لوحة التحكم المباشرة للراوتر', style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text('افتح صفحة الراوتر المدمجة للوصول لكل الإعدادات المتقدمة فوراً'),
+                trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => DirectBridgeScreen(credentials: controller.lastCredentials!),
+                    ),
+                  );
+                },
               ),
             ),
-          ),
         ],
       ),
     );

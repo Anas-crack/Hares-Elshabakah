@@ -5,8 +5,7 @@ enum RouterBrand {
   zte('ZTE (كافة الإصدارات)'),
   huawei('Huawei (كافة الإصدارات)'),
   tpLink('TP-Link (Archer / TD-W)'),
-  dLink('D-Link (DSL / DIR)'),
-  demo('وضع التجربة (بدون راوتر فعلي)');
+  dLink('D-Link (DSL / DIR)');
 
   final String arabicLabel;
   const RouterBrand(this.arabicLabel);
@@ -25,23 +24,25 @@ class RouterCredentials {
     required this.brand,
   });
 
-  String get baseUrl {
-    final trimmed = ipAddress.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
-    }
-    return 'http://$trimmed';
+  String get cleanIp {
+    var s = ipAddress.trim();
+    s = s.replaceFirst(RegExp(r'^https?://'), '');
+    if (s.endsWith('/')) s = s.substring(0, s.length - 1);
+    return s;
   }
+
+  String get httpBaseUrl => 'http://$cleanIp';
+  String get httpsBaseUrl => 'https://$cleanIp';
 }
 
 class ConnectedDevice {
   final String name;
   final String ipAddress;
   final String macAddress;
-  final String band; // '2.4GHz', '5GHz', 'Ethernet (LAN)'
+  final String band;
   final bool isBlocked;
-  final double usedGb; // الاستهلاك الحالي بالجيجابايت
-  final double? quotaGb; // الحد الأقصى المسموح بالجيجابايت (null = غير محدود)
+  final double usedGb;
+  final double? quotaGb;
 
   const ConnectedDevice({
     required this.name,
@@ -90,20 +91,6 @@ class WifiBandConfig {
     required this.password,
     required this.maxClients,
   });
-
-  WifiBandConfig copyWith({
-    bool? enabled,
-    String? ssid,
-    String? password,
-    int? maxClients,
-  }) {
-    return WifiBandConfig(
-      enabled: enabled ?? this.enabled,
-      ssid: ssid ?? this.ssid,
-      password: password ?? this.password,
-      maxClients: maxClients ?? this.maxClients,
-    );
-  }
 }
 
 class WifiConfig {
@@ -114,16 +101,6 @@ class WifiConfig {
     required this.band24,
     required this.band5,
   });
-
-  WifiConfig copyWith({
-    WifiBandConfig? band24,
-    WifiBandConfig? band5,
-  }) {
-    return WifiConfig(
-      band24: band24 ?? this.band24,
-      band5: band5 ?? this.band5,
-    );
-  }
 }
 
 class DnsFilterProfile {
@@ -182,17 +159,35 @@ class DnsFilterProfile {
 class RouterStatus {
   final String modelName;
   final String routerIp;
+  final String resolvedBaseUrl;
   final List<ConnectedDevice> connectedDevices;
   final List<ConnectedDevice> blockedDevices;
   final WifiConfig wifiConfig;
   final DnsFilterProfile activeDnsProfile;
+  final bool isDirectBridgeRecommended;
 
   const RouterStatus({
     required this.modelName,
     required this.routerIp,
+    required this.resolvedBaseUrl,
     required this.connectedDevices,
     required this.blockedDevices,
     required this.wifiConfig,
     required this.activeDnsProfile,
+    this.isDirectBridgeRecommended = false,
+  });
+}
+
+class OtaReleaseInfo {
+  final String latestVersion;
+  final String releaseNotes;
+  final String downloadUrl;
+  final String assetName;
+
+  const OtaReleaseInfo({
+    required this.latestVersion,
+    required this.releaseNotes,
+    required this.downloadUrl,
+    required this.assetName,
   });
 }

@@ -2,31 +2,20 @@ import 'dart:convert';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import '../../models/router_models.dart';
+import '../lan_scanner_service.dart';
 import '../router_adapter.dart';
+import '../router_http_client.dart';
 
-/// محوّل راوترات WE و Huawei المنتشرة في مصر:
-/// Huawei HG630 V2, HG633, DG8045, DN8245V, HG8145V5
 class HuaweiWeAdapter extends RouterAdapter {
   late final Dio _dio;
   late final CookieJar _cookieJar;
   String _csrfParam = '';
   String _csrfToken = '';
 
-  HuaweiWeAdapter(super.credentials) {
+  HuaweiWeAdapter(super.credentials, super.resolvedBaseUrl) {
     _cookieJar = CookieJar();
-    _dio = Dio(BaseOptions(
-      baseUrl: credentials.baseUrl,
-      connectTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 8),
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (HaresAlShabaka/1.0)',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      validateStatus: (status) => status != null && status < 500,
-    ));
-    _dio.interceptors.add(CookieManager(_cookieJar));
+    _dio = RouterHttpClient.createDio(resolvedBaseUrl, _cookieJar);
   }
 
   Future<void> _fetchCsrfTokens() async {
@@ -37,40 +26,47 @@ class HuaweiWeAdapter extends RouterAdapter {
   }
 
   @override
-  Future<bool> login() async {
-    await _fetchCsrfTokens();
-
-    // تشفير Huawei القياسي: SHA256(username + base64(SHA256(password)) + csrf_param + csrf_token)
-    final passHash = sha256.convert(utf8.encode(credentials.password)).toString();
-    final passB64 = base64Encode(utf8.encode(passHash));
-    final finalPassword = sha256
-        .convert(utf8.encode('${credentials.username}$passB64$_csrfParam$_csrfToken'))
-        .toString();
-
-    final res = await _dio.post(
-      '/api/system/user_login',
-      data: {
-        'csrf': {'csrf_param': _csrfParam, 'csrf_token': _csrfToken},
-        'data': {
-          'UserName': credentials.username,
-          'Password': finalPassword,
-        },
-      },
-      options: Options(contentType: Headers.jsonContentType),
-    );
-
-    if (res.statusCode == 200) {
+  Future<RouterLoginResult> login() async {
+    try {
       await _fetchCsrfTokens();
-      final bodyStr = res.data.toString();
-      return !bodyStr.contains('errcode') || bodyStr.contains('"errcode":0');
-    }
-    return false;
+
+      if (_csrfToken.isNotEmpty) {
+        final passHash = sha256.convert(utf8.encode(credentials.password)).toString();
+        final passB64 = base64Encode(utf8.encode(passHash));
+        final finalPassword = sha256
+            .convert(utf8.encode('${credentials.username}$passB64$_csrfParam$_csrfToken'))
+            .toString();
+
+        final res = await _dio.post(
+          '/api/system/user_login',
+          data: {
+            'csrf': {'csrf_param': _csrfParam, 'csrf_token': _csrfToken},
+            'data': {
+              'UserName': credentials.username,
+              'Password': finalPassword,
+            },
+          },
+          options: Options(contentType: Headers.jsonContentType),
+        );
+
+        final bodyStr = res.data.toString();
+        if (res.statusCode == 200 && (!bodyStr.contains('errcode') || bodyStr.contains('"errcode":0'))) {
+          await _fetchCsrfTokens();
+          return const RouterLoginResult(success: true);
+        }
+      }
+    } catch (_) {}
+
+    return const RouterLoginResult(
+      success: false,
+      allowBridgeFallback: true,
+      errorDetails: 'لم يقبل راوتر Huawei/WE تسجيل الدخول التلقائي. تأكد من كلمة المرور أو استخدم "التحكم المباشر بالراوتر".',
+    );
   }
 
   @override
   Future<RouterStatus> fetchStatus() async {
     final devices = <ConnectedDevice>[];
-    final blocked = <ConnectedDevice>[];
 
     try {
       final res = await _dio.get('/api/system/HostInfo');
@@ -80,7 +76,7 @@ class HuaweiWeAdapter extends RouterAdapter {
           if (item is Map) {
             final isActive = item['Active'] == true || item['Active'] == 1;
             final dev = ConnectedDevice(
-              name: (item['HostName'] ?? 'جهاز Huawei').toString(),
+              name: (item['HostName'] ?? 'جهاز متصل').toString(),
               ipAddress: (item['IPAddress'] ?? '-').toString(),
               macAddress: (item['MACAddress'] ?? '').toString().toUpperCase(),
               band: (item['Layer2Interface'] ?? '').toString().contains('5') ? '5GHz' : '2.4GHz',
@@ -93,14 +89,19 @@ class HuaweiWeAdapter extends RouterAdapter {
       }
     } catch (_) {}
 
+    if (devices.isEmpty) {
+      devices.addAll(await LanScannerService.scanLocalSubnet(credentials.cleanIp));
+    }
+
     return RouterStatus(
       modelName: 'WE / Huawei Router',
-      routerIp: credentials.ipAddress,
+      routerIp: credentials.cleanIp,
+      resolvedBaseUrl: resolvedBaseUrl,
       connectedDevices: devices,
-      blockedDevices: blocked,
+      blockedDevices: const [],
       wifiConfig: const WifiConfig(
-        band24: WifiBandConfig(enabled: true, ssid: 'WE_Huawei_2.4G', password: '', maxClients: 32),
-        band5: WifiBandConfig(enabled: true, ssid: 'WE_Huawei_5G', password: '', maxClients: 32),
+        band24: WifiBandConfig(enabled: true, ssid: '', password: '', maxClients: 32),
+        band5: WifiBandConfig(enabled: true, ssid: '', password: '', maxClients: 32),
       ),
       activeDnsProfile: DnsFilterProfile.presets.last,
     );
@@ -149,16 +150,14 @@ class HuaweiWeAdapter extends RouterAdapter {
           {
             'ID': 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.',
             'Enable': config.band24.enabled,
-            'SSID': config.band24.ssid,
+            if (config.band24.ssid.isNotEmpty) 'SSID': config.band24.ssid,
             if (config.band24.password.isNotEmpty) 'KeyPassphrase': config.band24.password,
-            'MaxBitRate': config.band24.maxClients,
           },
           {
             'ID': 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.5.',
             'Enable': config.band5.enabled,
-            'SSID': config.band5.ssid,
+            if (config.band5.ssid.isNotEmpty) 'SSID': config.band5.ssid,
             if (config.band5.password.isNotEmpty) 'KeyPassphrase': config.band5.password,
-            'MaxBitRate': config.band5.maxClients,
           },
         ],
       },
@@ -174,9 +173,7 @@ class HuaweiWeAdapter extends RouterAdapter {
       data: {
         'csrf': {'csrf_param': _csrfParam, 'csrf_token': _csrfToken},
         'data': {
-          'DNSServers': profile.blocksAdultContent
-              ? '${profile.primaryDns},${profile.secondaryDns}'
-              : '',
+          'DNSServers': profile.blocksAdultContent ? '${profile.primaryDns},${profile.secondaryDns}' : '',
           'DnsRelayEnable': !profile.blocksAdultContent,
         },
       },
