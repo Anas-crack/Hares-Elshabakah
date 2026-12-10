@@ -1,0 +1,39 @@
+name: hares_alshabaka
+description: "تطبيق حارس الشبكة - للتحكم الكامل في راوتر الإنترنت المنزلي وحماية العائلة"
+publish_to: 'none'
+version: 1.0.3+4
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  dio: ^5.7.0
+  cookie_jar: ^4.0.8
+  dio_cookie_manager: ^3.1.1
+  crypto: ^3.0.6
+  shared_preferences: ^2.3.3
+  network_info_plus: ^6.1.1
+  provider: ^6.1.2
+  path_provider: ^2.1.4
+  open_filex: ^4.5.0
+  webview_flutter: ^4.9.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/images/logo.png"
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/logo.png
