@@ -26,14 +26,48 @@ class _HomeShellState extends State<HomeShell> {
 
   final List<String> _titles = const [
     'لوحة التحكم',
-    'الأجهزة والحظر',
+    'الأجهزة والحصص',
     'إعدادات الواي فاي',
     'حماية العائلة',
   ];
 
+  void _showAboutDialog(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.asset('assets/images/logo.png', width: 36, height: 36),
+            ),
+            const SizedBox(width: 10),
+            const Text('حارس الشبكة'),
+          ],
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('الإصدار: v${RouterController.appVersion}'),
+            SizedBox(height: 8),
+            Text('تطوير: ${RouterController.developerName}', style: TextStyle(fontWeight: FontWeight.bold)),
+            SizedBox(height: 8),
+            Text(
+              'تطبيق متكامل للتحكم في راوتر الإنترنت المنزلي، حظر الأجهزة، تحديد حصة الجيجابايت لكل جهاز، وحماية العائلة من المحتوى الإباحي.',
+              style: TextStyle(fontSize: 13),
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً')),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isDesktop = MediaQuery.of(context).size.width >= 820;
     final controller = context.watch<RouterController>();
 
     return Scaffold(
@@ -45,7 +79,13 @@ class _HomeShellState extends State<HomeShell> {
               child: Image.asset('assets/images/logo.png', width: 32, height: 32),
             ),
             const SizedBox(width: 10),
-            Text('حارس الشبكة — ${_titles[_index]}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            Expanded(
+              child: Text(
+                'حارس الشبكة — ${_titles[_index]}',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         actions: [
@@ -55,6 +95,11 @@ class _HomeShellState extends State<HomeShell> {
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.refresh),
             onPressed: controller.isLoading ? null : () => controller.refreshStatus(),
+          ),
+          IconButton(
+            tooltip: 'عن التطبيق والمطور',
+            icon: const Icon(Icons.info_outline),
+            onPressed: () => _showAboutDialog(context),
           ),
           IconButton(
             tooltip: 'تسجيل الخروج',
@@ -70,35 +115,17 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      body: Row(
-        children: [
-          if (isDesktop)
-            NavigationRail(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              labelType: NavigationRailLabelType.all,
-              destinations: const [
-                NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('الرئيسية')),
-                NavigationRailDestination(icon: Icon(Icons.devices_outlined), selectedIcon: Icon(Icons.devices), label: Text('الأجهزة')),
-                NavigationRailDestination(icon: Icon(Icons.wifi_outlined), selectedIcon: Icon(Icons.wifi), label: Text('الواي فاي')),
-                NavigationRailDestination(icon: Icon(Icons.shield_outlined), selectedIcon: Icon(Icons.shield), label: Text('الحماية')),
-              ],
-            ),
-          Expanded(child: _pages[_index]),
+      body: _pages[_index],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'الرئيسية'),
+          NavigationDestination(icon: Icon(Icons.devices_outlined), selectedIcon: Icon(Icons.devices), label: 'الأجهزة'),
+          NavigationDestination(icon: Icon(Icons.wifi_outlined), selectedIcon: Icon(Icons.wifi), label: 'الواي فاي'),
+          NavigationDestination(icon: Icon(Icons.shield_outlined), selectedIcon: Icon(Icons.shield), label: 'الحماية'),
         ],
       ),
-      bottomNavigationBar: isDesktop
-          ? null
-          : NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: const [
-                NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'الرئيسية'),
-                NavigationDestination(icon: Icon(Icons.devices_outlined), selectedIcon: Icon(Icons.devices), label: 'الأجهزة'),
-                NavigationDestination(icon: Icon(Icons.wifi_outlined), selectedIcon: Icon(Icons.wifi), label: 'الواي فاي'),
-                NavigationDestination(icon: Icon(Icons.shield_outlined), selectedIcon: Icon(Icons.shield), label: 'الحماية'),
-              ],
-            ),
     );
   }
 }

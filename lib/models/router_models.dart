@@ -38,8 +38,10 @@ class ConnectedDevice {
   final String name;
   final String ipAddress;
   final String macAddress;
-  final String band; // '2.4GHz', '5GHz', 'LAN'
+  final String band; // '2.4GHz', '5GHz', 'Ethernet (LAN)'
   final bool isBlocked;
+  final double usedGb; // الاستهلاك الحالي بالجيجابايت
+  final double? quotaGb; // الحد الأقصى المسموح بالجيجابايت (null = غير محدود)
 
   const ConnectedDevice({
     required this.name,
@@ -47,15 +49,31 @@ class ConnectedDevice {
     required this.macAddress,
     required this.band,
     this.isBlocked = false,
+    this.usedGb = 0.0,
+    this.quotaGb,
   });
 
-  ConnectedDevice copyWith({bool? isBlocked}) {
+  bool get isQuotaExceeded => quotaGb != null && quotaGb! > 0 && usedGb >= quotaGb!;
+
+  double get quotaProgress {
+    if (quotaGb == null || quotaGb! <= 0) return 0.0;
+    return (usedGb / quotaGb!).clamp(0.0, 1.0);
+  }
+
+  ConnectedDevice copyWith({
+    bool? isBlocked,
+    double? usedGb,
+    double? quotaGb,
+    bool clearQuota = false,
+  }) {
     return ConnectedDevice(
       name: name,
       ipAddress: ipAddress,
       macAddress: macAddress,
       band: band,
       isBlocked: isBlocked ?? this.isBlocked,
+      usedGb: usedGb ?? this.usedGb,
+      quotaGb: clearQuota ? null : (quotaGb ?? this.quotaGb),
     );
   }
 }
