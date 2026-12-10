@@ -1,0 +1,667 @@
+import 'dart:convert';
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import '../../models/router_models.dart';
+import '../lan_scanner_service.dart';
+import '../router_adapter.dart';
+import '../router_http_client.dart';
+
+class ZteWeAdapter extends RouterAdapter {
+  late final Dio _dio;
+  late final CookieJar _cookieJar;
+  String _sessionToken = '';
+  bool _isClassicGch = false;
+
+  ZteWeAdapter(super.credentials, super.resolvedBaseUrl) {
+    _cookieJar = CookieJar();
+    _dio = RouterHttpClient.createDio(resolvedBaseUrl, _cookieJar);
+  }
+
+  Future<void> _seedZteCookies() async {
+    try {
+      final uri = Uri.parse(resolvedBaseUrl);
+      await _cookieJar.saveFromResponse(uri, [Cookie('_TESTCOOKIESUPPORT', '1')]);
+      await _dio.get<String>('/');
+    } catch (_) {}
+  }
+
+  String _extractGchSessionToken(String html) {
+    return RegExp(r'_SESSION_TOKEN["\x27]\s*,\s*["\x27]([^"\x27]+)["\x27]').firstMatch(html)?.group(1) ??
+        RegExp(r'name="_SESSION_TOKEN"\s+value="([^"]+)"').firstMatch(html)?.group(1) ??
+        RegExp(r'session_token\s*=\s*["\x27]([^"\x27]+)["\x27]').firstMatch(html)?.group(1) ??
+        _sessionToken;
+  }
+
+  String _extractGchValue(String html, List<String> keys) {
+    for (final key in keys) {
+      final m1 = RegExp('Transfer_meaning\\(\\s*[\\x27"]$key[\\x27"]\\s*,\\s*[\\x27"]([^"\\x27]*)[\\x27"]\\s*\\)').firstMatch(html);
+      if (m1 != null && (m1.group(1) ?? '').isNotEmpty) return m1.group(1)!;
+
+      final m2 = RegExp('getObj\\([\\x27"](?:Frm_)?$key[\\x27"]\\)\\.value\\s*=\\s*[\\x27"]([^"\\x27]*)[\\x27"]').firstMatch(html);
+      if (m2 != null && (m2.group(1) ?? '').isNotEmpty) return m2.group(1)!;
+
+      final m3 = RegExp('name=["\x27](?:Frm_)?$key["\x27][^>]*value=["\x27]([^"\x27]*)["\x27]').firstMatch(html);
+      if (m3 != null && (m3.group(1) ?? '').isNotEmpty) return m3.group(1)!;
+    }
+    return '';
+  }
+
+  Map<String, String> _extractHiddenInputs(String html) {
+    final map = <String, String>{};
+    final matches = RegExp(
+      r'<input[^>]*type=["\x27]hidden["\x27][^>]*>',
+      caseSensitive: false,
+    ).allMatches(html);
+    for (final m in matches) {
+      final tag = m.group(0) ?? '';
+      final name = RegExp(r'name=["\x27]([^"\x27]+)["\x27]', caseSensitive: false).firstMatch(tag)?.group(1);
+      final value = RegExp(r'value=["\x27]([^"\x27]*)["\x27]', caseSensitive: false).firstMatch(tag)?.group(1) ?? '';
+      if (name != null && name.isNotEmpty) {
+        map[name] = value;
+      }
+    }
+    return map;
+  }
+
+  Future<bool> _postGchForm(String pageUrl, Map<String, String> overrides) async {
+    try {
+      final pageRes = await _dio.get<String>(pageUrl);
+      final html = pageRes.data ?? '';
+      final formData = _extractHiddenInputs(html);
+      final token = _extractGchSessionToken(html);
+      if (token.isNotEmpty) {
+        formData['_SESSION_TOKEN'] = token;
+      }
+      formData.addAll(overrides);
+
+      final res = await _dio.post<String>(
+        pageUrl,
+        data: formData,
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      final body = (res.data ?? '').toLowerCase();
+      return res.statusCode == 200 && !body.contains('frm_password') && !body.contains('errorstr>fail');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _verifyLuaSession() async {
+    for (final tag in ['wlan_wlanbasicadconf_lua.lua', 'accessdev_landev_lua.lua', 'home_wlan_assoc_lua.lua']) {
+      try {
+        final res = await _dio.get<String>(
+          '/?_type=menuData&_tag=$tag',
+          options: Options(headers: {'X-Requested-With': 'XMLHttpRequest'}),
+        );
+        final body = res.data ?? '';
+        if (body.contains('<ParaName>') && !body.contains('Frm_Username') && !body.contains('login_token')) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  @override
+  Future<RouterLoginResult> login() async {
+    await _seedZteCookies();
+    String diag = '';
+
+    // 1) نظام ZTE الحديث (WE H188A / H168N V3.5 / F670L) — Lua
+    try {
+      final tokenRes = await _dio.get<String>(
+        '/?_type=loginData&_tag=login_token',
+        options: Options(headers: {'X-Requested-With': 'XMLHttpRequest'}),
+      );
+      final tokenXml = tokenRes.data ?? '';
+      final tokenMatch = RegExp(r'<ajax_response_xml_root>(.*?)</ajax_response_xml_root>').firstMatch(tokenXml);
+      final loginToken = tokenMatch?.group(1)?.trim() ?? '';
+
+      if (loginToken.isNotEmpty) {
+        final shaWithToken = sha256.convert(utf8.encode('${credentials.password}$loginToken')).toString();
+        for (final pwdPayload in [shaWithToken, credentials.password]) {
+          final loginRes = await _dio.post<String>(
+            '/?_type=loginData&_tag=login_entry',
+            data: {
+              'action': 'login',
+              'Username': credentials.username,
+              'Password': pwdPayload,
+              'Frm_Logintoken': '',
+            },
+            options: Options(
+              contentType: Headers.formUrlEncodedContentType,
+              headers: {'X-Requested-With': 'XMLHttpRequest'},
+            ),
+          );
+
+          final body = loginRes.data ?? '';
+          final lower = body.toLowerCase();
+          diag = 'Lua(${loginRes.statusCode})';
+
+          if (lower.contains('login_need_refresh') || lower.contains('"loginerrmsg":""') || lower.contains('sess_id')) {
+            final mainPage = await _dio.get<String>('/');
+            final mainHtml = mainPage.data ?? '';
+            final sessionMatch = RegExp(r'_sessionTmpToken\s*=\s*["\x27]([^"\x27]+)["\x27]').firstMatch(mainHtml);
+            _sessionToken = sessionMatch?.group(1) ?? '';
+            if (await _verifyLuaSession() || !mainHtml.contains('Frm_Password')) {
+              return const RouterLoginResult(success: true);
+            }
+          }
+        }
+      }
+    } catch (_) {
+      diag = 'LuaErr';
+    }
+
+    // 2) نظام ZTE الكلاسيكي (WE H168N V3.1 / H108N V2.5 — .gch)
+    try {
+      final homeRes = await _dio.get<String>('/');
+      final html = homeRes.data ?? '';
+      final loginToken = RegExp(r'Frm_Logintoken["\x27]\)\.value\s*=\s*["\x27]([^"\x27]+)["\x27]').firstMatch(html)?.group(1) ??
+          RegExp(r'Frm_Logintoken["\x27]\s*,\s*["\x27](\d+)["\x27]').firstMatch(html)?.group(1) ??
+          '';
+      final checkToken = RegExp(r'Frm_Loginchecktoken["\x27]\)\.value\s*=\s*["\x27]([^"\x27]+)["\x27]').firstMatch(html)?.group(1) ?? '';
+
+      final pwdAttempts = <String>[
+        if (checkToken.isNotEmpty) sha256.convert(utf8.encode('${credentials.password}$checkToken')).toString(),
+        credentials.password,
+      ];
+
+      for (final pwd in pwdAttempts) {
+        final loginRes = await _dio.post<String>(
+          '/',
+          data: {
+            'frashnum': '',
+            'action': 'login',
+            'Frm_Logintoken': loginToken,
+            if (checkToken.isNotEmpty) 'Frm_Loginchecktoken': checkToken,
+            'Username': credentials.username,
+            'Password': pwd,
+          },
+          options: Options(contentType: Headers.formUrlEncodedContentType),
+        );
+
+        final resBody = loginRes.data ?? '';
+        diag = 'GCH(${loginRes.statusCode})';
+
+        if (loginRes.statusCode == 200 && !resBody.contains('Frm_Password') && !resBody.toLowerCase().contains('incorrect')) {
+          _isClassicGch = true;
+          _sessionToken = _extractGchSessionToken(resBody);
+          return const RouterLoginResult(success: true);
+        }
+
+        final statusCheck = await _dio.get<String>('/status_dev_info_t.gch');
+        final statusBody = statusCheck.data ?? '';
+        if (statusCheck.statusCode == 200 && statusBody.contains('Transfer_meaning') && !statusBody.contains('Frm_Password')) {
+          _isClassicGch = true;
+          _sessionToken = _extractGchSessionToken(statusBody);
+          return const RouterLoginResult(success: true);
+        }
+      }
+    } catch (_) {}
+
+    return RouterLoginResult(
+      success: false,
+      errorDetails:
+          'لم ينجح الدخول التلقائي ($diag). تأكد من اسم المستخدم وكلمة المرور خلف الراوتر، أو اضغط "التحكم المباشر بالراوتر (192.168.1.1)".',
+    );
+  }
+
+  @override
+  Future<RouterStatus> fetchStatus() async {
+    final devicesMap = <String, ConnectedDevice>{};
+    final blocked = <ConnectedDevice>[];
+
+    if (_isClassicGch) {
+      // 1. قراءة الأجهزة من صفحات ZTE .gch المتعددة (DHCP + Wi-Fi Assoc + LAN)
+      final gchDevicePages = [
+        '/getpage.gch?pid=1002&nextpage=net_wlan_assoc_t.gch',
+        '/getpage.gch?pid=1002&nextpage=net_dhcp_dynamic_t.gch',
+        '/getpage.gch?pid=1002&nextpage=status_lan_info_t.gch',
+      ];
+      for (final page in gchDevicePages) {
+        try {
+          final res = await _dio.get<String>(page);
+          final html = res.data ?? '';
+          final macMatches = RegExp(
+            r'Transfer_meaning\(\s*[\x27"](?:MACAddr|MACAddress|MacAddr)(\d+)[\x27"]\s*,\s*[\x27"]([^"\x27]+)[\x27"]\s*\)',
+          ).allMatches(html);
+
+          for (final m in macMatches) {
+            final idx = m.group(1) ?? '';
+            final mac = (m.group(2) ?? '').trim().toUpperCase();
+            if (mac.isEmpty || mac == '00:00:00:00:00:00') continue;
+
+            final ip = RegExp('Transfer_meaning\\(\\s*[\\x27"](?:IPAddr|IPAddress)$idx[\\x27"]\\s*,\\s*[\\x27"]([^"\\x27]+)[\\x27"]\\s*\\)')
+                    .firstMatch(html)
+                    ?.group(1) ??
+                '-';
+            final host = RegExp('Transfer_meaning\\(\\s*[\\x27"](?:HostName|DeviceName)$idx[\\x27"]\\s*,\\s*[\\x27"]([^"\\x27]+)[\\x27"]\\s*\\)')
+                    .firstMatch(html)
+                    ?.group(1) ??
+                '';
+
+            devicesMap[mac] = ConnectedDevice(
+              name: host.isEmpty ? 'جهاز متصل ($mac)' : host,
+              ipAddress: ip,
+              macAddress: mac,
+              band: page.contains('lan_info') ? 'Ethernet (LAN)' : '2.4GHz',
+            );
+          }
+        } catch (_) {}
+      }
+
+      // دمج أجهزة الراوتر مع فحص ARP/Ping الحقيقي لضمان ظهور كل الموبايلات والأجهزة المتصلة
+      final scanned = await LanScannerService.scanLocalSubnet(credentials.cleanIp);
+      final localUsageGb = await LanScannerService.getLocalWifiUsageGb();
+      final myIp = await LanScannerService.getCurrentPhoneIp();
+      for (final d in scanned) {
+        final existsByIp = devicesMap.values.any((e) => e.ipAddress == d.ipAddress);
+        if (!devicesMap.containsKey(d.macAddress) && !existsByIp) {
+          devicesMap[d.macAddress] = d;
+        }
+      }
+      // تحديث استهلاك هاتفك الحالي من عداد الشبكة الحقيقي
+      for (final key in devicesMap.keys.toList()) {
+        final dev = devicesMap[key]!;
+        if (dev.ipAddress == myIp && dev.usedGb == 0.0 && localUsageGb > 0) {
+          devicesMap[key] = dev.copyWith(usedGb: localUsageGb);
+        }
+      }
+
+      // 2. قراءة قائمة المحظورين (MAC Filter)
+      try {
+        final macRes = await _dio.get<String>('/getpage.gch?pid=1002&nextpage=net_wlan_macfilter_t.gch');
+        final html = macRes.data ?? '';
+        final macMatches = RegExp(r'Transfer_meaning\(\s*[\x27"]MACAddr(\d+)[\x27"]\s*,\s*[\x27"]([^"\x27]+)[\x27"]\s*\)').allMatches(html);
+        for (final m in macMatches) {
+          final mac = (m.group(2) ?? '').trim().toUpperCase();
+          if (mac.isNotEmpty) {
+            blocked.add(ConnectedDevice(
+              name: 'جهاز محظور',
+              ipAddress: 'محظور',
+              macAddress: mac,
+              band: 'MAC Filter',
+              isBlocked: true,
+            ));
+          }
+        }
+      } catch (_) {}
+
+      // 3. قراءة اسم الشبكة وكلمة المرور والحد الأقصى من صفحات .gch
+      var ssid24 = '';
+      var pass24 = '';
+      var maxClients = 32;
+      var enabled24 = true;
+
+      for (final page in [
+        '/getpage.gch?pid=1002&nextpage=net_wlan_ssid_t.gch',
+        '/getpage.gch?pid=1002&nextpage=net_wlan_conf_t.gch',
+      ]) {
+        try {
+          final res = await _dio.get<String>(page);
+          final html = res.data ?? '';
+          if (_sessionToken.isEmpty) _sessionToken = _extractGchSessionToken(html);
+          if (ssid24.isEmpty) ssid24 = _extractGchValue(html, ['ESSID', 'SSID', 'ESSID0', 'SSID0']);
+          final maxStr = _extractGchValue(html, ['MaxUserNum', 'MaxUserNum0']);
+          if (maxStr.isNotEmpty) maxClients = int.tryParse(maxStr) ?? maxClients;
+          final enStr = _extractGchValue(html, ['Enable', 'RadioStatus']);
+          if (enStr == '0') enabled24 = false;
+        } catch (_) {}
+      }
+
+      try {
+        final secRes = await _dio.get<String>('/getpage.gch?pid=1002&nextpage=net_wlan_sec_t.gch');
+        final html = secRes.data ?? '';
+        pass24 = _extractGchValue(html, ['KeyPassphrase', 'WPAPassphrase', 'PreSharedKey', 'KeyPassphrase0']);
+      } catch (_) {}
+
+      // لو تعذر استخراج اسم الشبكة من صفحة الراوتر، نقرأ اسم الشبكة المتصل بها هاتفك حالياً
+      if (ssid24.isEmpty) {
+        ssid24 = await LanScannerService.getCurrentWifiSsid();
+      }
+
+      return RouterStatus(
+        modelName: 'WE / ZTE Router',
+        routerIp: credentials.cleanIp,
+        resolvedBaseUrl: resolvedBaseUrl,
+        connectedDevices: devicesMap.values.toList(),
+        blockedDevices: blocked,
+        wifiConfig: WifiConfig(
+          band24: WifiBandConfig(enabled: enabled24, ssid: ssid24, password: pass24, maxClients: maxClients),
+          band5: const WifiBandConfig(enabled: false, ssid: '', password: '', maxClients: 32),
+          hasBand5Support: false,
+        ),
+        activeDnsProfile: DnsFilterProfile.presets.last,
+      );
+    }
+
+    // --- نظام Lua الحديث (WE H188A / H168N V3.5 / F670L) ---
+    for (final tag in ['accessdev_landev_lua.lua', 'home_wlan_assoc_lua.lua', 'wlan_assoc_lua.lua']) {
+      try {
+        final hostsRes = await _dio.get<String>(
+          '/?_type=menuData&_tag=$tag',
+          options: Options(headers: {'X-Requested-With': 'XMLHttpRequest'}),
+        );
+        final xml = hostsRes.data ?? '';
+        final hostBlocks = RegExp(r'<Instance>(.*?)</Instance>', dotAll: true).allMatches(xml);
+
+        for (final block in hostBlocks) {
+          final content = block.group(1) ?? '';
+          final mac = (_extractXmlParam(content, 'MACAddress') ?? _extractXmlParam(content, 'MacAddr') ?? '').trim().toUpperCase();
+          if (mac.isEmpty || mac == '00:00:00:00:00:00') continue;
+
+          final name = (_extractXmlParam(content, 'HostName') ?? _extractXmlParam(content, 'DeviceName') ?? '').trim();
+          final ip = (_extractXmlParam(content, 'IPAddress') ?? _extractXmlParam(content, 'IpAddr') ?? '-').trim();
+          final iface = (_extractXmlParam(content, 'InterfaceType') ?? _extractXmlParam(content, 'AliasName') ?? '').trim();
+          final active = (_extractXmlParam(content, 'Active') ?? '1').trim();
+          if (active == '0') continue;
+
+          String band = '2.4GHz';
+          if (iface.contains('5') || iface.toLowerCase().contains('wlan5') || iface.toLowerCase().contains('ac')) {
+            band = '5GHz';
+          } else if (iface.toLowerCase().contains('lan') || iface.toLowerCase().contains('eth')) {
+            band = 'Ethernet (LAN)';
+          }
+
+          devicesMap[mac] = ConnectedDevice(
+            name: name.isEmpty ? 'جهاز متصل ($mac)' : name,
+            ipAddress: ip.isEmpty ? '-' : ip,
+            macAddress: mac,
+            band: band,
+          );
+        }
+      } catch (_) {}
+    }
+
+    final scannedLua = await LanScannerService.scanLocalSubnet(credentials.cleanIp);
+    final localUsageLua = await LanScannerService.getLocalWifiUsageGb();
+    final myIpLua = await LanScannerService.getCurrentPhoneIp();
+    for (final d in scannedLua) {
+      final existsByIp = devicesMap.values.any((e) => e.ipAddress == d.ipAddress);
+      if (!devicesMap.containsKey(d.macAddress) && !existsByIp) {
+        devicesMap[d.macAddress] = d;
+      }
+    }
+    for (final key in devicesMap.keys.toList()) {
+      final dev = devicesMap[key]!;
+      if (dev.ipAddress == myIpLua && dev.usedGb == 0.0 && localUsageLua > 0) {
+        devicesMap[key] = dev.copyWith(usedGb: localUsageLua);
+      }
+    }
+
+    try {
+      final macRes = await _dio.get<String>('/?_type=menuData&_tag=wlan_macfilter_lua.lua');
+      final xml = macRes.data ?? '';
+      final macBlocks = RegExp(r'<Instance>(.*?)</Instance>', dotAll: true).allMatches(xml);
+      for (final block in macBlocks) {
+        final content = block.group(1) ?? '';
+        final mac = (_extractXmlParam(content, 'MACAddress') ?? '').trim().toUpperCase();
+        final name = (_extractXmlParam(content, 'Name') ?? 'جهاز محظور').trim();
+        if (mac.isNotEmpty) {
+          blocked.add(ConnectedDevice(
+            name: name.isEmpty ? 'جهاز محظور' : name,
+            ipAddress: 'محظور',
+            macAddress: mac,
+            band: 'MAC Filter',
+            isBlocked: true,
+          ));
+        }
+      }
+    } catch (_) {}
+
+    var band24 = const WifiBandConfig(enabled: true, ssid: '', password: '', maxClients: 32);
+    var band5 = const WifiBandConfig(enabled: false, ssid: '', password: '', maxClients: 32);
+    var has5G = false;
+
+    try {
+      final wifiRes = await _dio.get<String>('/?_type=menuData&_tag=wlan_wlanbasicadconf_lua.lua');
+      final secRes = await _dio.get<String>('/?_type=menuData&_tag=wlan_wlansecurity_lua.lua');
+      final wifiBlocks = RegExp(r'<Instance>(.*?)</Instance>', dotAll: true).allMatches(wifiRes.data ?? '').toList();
+      final secBlocks = RegExp(r'<Instance>(.*?)</Instance>', dotAll: true).allMatches(secRes.data ?? '').toList();
+
+      for (var i = 0; i < wifiBlocks.length; i++) {
+        final content = wifiBlocks[i].group(1) ?? '';
+        final secContent = i < secBlocks.length ? (secBlocks[i].group(1) ?? '') : '';
+
+        final instId = _extractXmlParam(content, '_InstID') ?? _extractXmlParam(content, 'InstId') ?? '';
+        final ssid = (_extractXmlParam(content, 'ESSID') ?? _extractXmlParam(content, 'SSID') ?? '').trim();
+        final enabledStr = (_extractXmlParam(content, 'Enable') ?? '1').trim();
+        final maxStr = (_extractXmlParam(content, 'MaxUserNum') ?? '32').trim();
+        final pass = (_extractXmlParam(secContent, 'KeyPassphrase') ??
+                _extractXmlParam(content, 'KeyPassphrase') ??
+                _extractXmlParam(secContent, 'WPAPassphrase') ??
+                '')
+            .trim();
+
+        final cfg = WifiBandConfig(
+          enabled: enabledStr == '1' || enabledStr.toLowerCase() == 'true',
+          ssid: ssid,
+          password: pass,
+          maxClients: int.tryParse(maxStr) ?? 32,
+        );
+
+        if (instId.contains('WLAN5') || instId.contains('WLAN6') || i == 4 || (i > 0 && ssid.contains('5G'))) {
+          has5G = true;
+          band5 = cfg;
+        } else if (i == 0 || instId.contains('WLAN1')) {
+          band24 = cfg;
+        }
+      }
+    } catch (_) {}
+
+    if (band24.ssid.isEmpty) {
+      final localSsid = await LanScannerService.getCurrentWifiSsid();
+      if (localSsid.isNotEmpty) {
+        band24 = WifiBandConfig(
+          enabled: band24.enabled,
+          ssid: localSsid,
+          password: band24.password,
+          maxClients: band24.maxClients,
+        );
+      }
+    }
+
+    var activeDns = DnsFilterProfile.presets.last;
+    try {
+      final dhcpRes = await _dio.get<String>('/?_type=menuData&_tag=localnet_lan_dhcp_lua.lua');
+      final dns1 = (_extractXmlParam(dhcpRes.data ?? '', 'DNSServer1') ?? '').trim();
+      for (final p in DnsFilterProfile.presets) {
+        if (p.primaryDns == dns1 && p.blocksAdultContent) {
+          activeDns = p;
+          break;
+        }
+      }
+    } catch (_) {}
+
+    return RouterStatus(
+      modelName: 'WE / ZTE Router',
+      routerIp: credentials.cleanIp,
+      resolvedBaseUrl: resolvedBaseUrl,
+      connectedDevices: devicesMap.values.toList(),
+      blockedDevices: blocked,
+      wifiConfig: WifiConfig(band24: band24, band5: band5, hasBand5Support: has5G),
+      activeDnsProfile: activeDns,
+    );
+  }
+
+  @override
+  Future<bool> blockDeviceByMac(String macAddress, {String? deviceName}) async {
+    if (_isClassicGch) {
+      final mac = macAddress.toUpperCase();
+      final ok1 = await _postGchForm('/getpage.gch?pid=1002&nextpage=net_wlan_macfilter_t.gch', {
+        'IF_ACTION': 'new',
+        'Enable': '1',
+        'Policy': 'Discard',
+        'MACAddr': mac,
+        'MACAddress': mac,
+      });
+      final ok2 = await _postGchForm('/getpage.gch?pid=1002&nextpage=net_macfilter_t.gch', {
+        'IF_ACTION': 'new',
+        'Enable': '1',
+        'Policy': 'Discard',
+        'SrcMACAddr': mac,
+        'MACAddr': mac,
+      });
+      return ok1 || ok2;
+    }
+
+    final res = await _dio.post<String>(
+      '/?_type=menuData&_tag=wlan_macfilter_lua.lua',
+      data: {
+        'IF_ACTION': 'Apply',
+        'Enable': '1',
+        'Policy': 'Discard',
+        'MACAddress': macAddress.toUpperCase(),
+        'Name': deviceName ?? 'BlockedDevice',
+        '_sessionTOKEN': _sessionToken,
+      },
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    return res.statusCode == 200;
+  }
+
+  @override
+  Future<bool> unblockDeviceByMac(String macAddress) async {
+    if (_isClassicGch) {
+      final page = await _dio.get<String>('/getpage.gch?pid=1002&nextpage=net_wlan_macfilter_t.gch');
+      final token = _extractGchSessionToken(page.data ?? '');
+      final res = await _dio.post<String>(
+        '/getpage.gch?pid=1002&nextpage=net_wlan_macfilter_t.gch',
+        data: {
+          'IF_ACTION': 'delete',
+          'MACAddr': macAddress.toUpperCase(),
+          if (token.isNotEmpty) '_SESSION_TOKEN': token,
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      return res.statusCode == 200;
+    }
+
+    final res = await _dio.post<String>(
+      '/?_type=menuData&_tag=wlan_macfilter_lua.lua',
+      data: {
+        'IF_ACTION': 'Delete',
+        'MACAddress': macAddress.toUpperCase(),
+        '_sessionTOKEN': _sessionToken,
+      },
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    return res.statusCode == 200;
+  }
+
+  @override
+  Future<bool> updateWifiConfig(WifiConfig config) async {
+    if (_isClassicGch) {
+      final okSsid = await _postGchForm('/getpage.gch?pid=1002&nextpage=net_wlan_ssid_t.gch', {
+        'IF_ACTION': 'apply',
+        'Enable': config.band24.enabled ? '1' : '0',
+        if (config.band24.ssid.isNotEmpty) 'ESSID': config.band24.ssid,
+        'MaxUserNum': config.band24.maxClients.toString(),
+      });
+      var okPass = true;
+      if (config.band24.password.isNotEmpty) {
+        okPass = await _postGchForm('/getpage.gch?pid=1002&nextpage=net_wlan_sec_t.gch', {
+          'IF_ACTION': 'apply',
+          'KeyPassphrase': config.band24.password,
+          'WPAPassphrase': config.band24.password,
+        });
+      }
+      return okSsid && okPass;
+    }
+
+    final res24 = await _dio.post<String>(
+      '/?_type=menuData&_tag=wlan_wlanbasicadconf_lua.lua',
+      data: {
+        'IF_ACTION': 'Apply',
+        'InstId': 'IGD.LD1.WLAN1',
+        'Enable': config.band24.enabled ? '1' : '0',
+        if (config.band24.ssid.isNotEmpty) 'ESSID': config.band24.ssid,
+        'MaxUserNum': config.band24.maxClients.toString(),
+        '_sessionTOKEN': _sessionToken,
+      },
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+
+    if (config.band24.password.isNotEmpty) {
+      await _dio.post<String>(
+        '/?_type=menuData&_tag=wlan_wlansecurity_lua.lua',
+        data: {
+          'IF_ACTION': 'Apply',
+          'InstId': 'IGD.LD1.WLAN1',
+          'KeyPassphrase': config.band24.password,
+          '_sessionTOKEN': _sessionToken,
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+    }
+
+    if (config.hasBand5Support) {
+      await _dio.post<String>(
+        '/?_type=menuData&_tag=wlan_wlanbasicadconf_lua.lua',
+        data: {
+          'IF_ACTION': 'Apply',
+          'InstId': 'IGD.LD1.WLAN5',
+          'Enable': config.band5.enabled ? '1' : '0',
+          if (config.band5.ssid.isNotEmpty) 'ESSID': config.band5.ssid,
+          'MaxUserNum': config.band5.maxClients.toString(),
+          '_sessionTOKEN': _sessionToken,
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+
+      if (config.band5.password.isNotEmpty) {
+        await _dio.post<String>(
+          '/?_type=menuData&_tag=wlan_wlansecurity_lua.lua',
+          data: {
+            'IF_ACTION': 'Apply',
+            'InstId': 'IGD.LD1.WLAN5',
+            'KeyPassphrase': config.band5.password,
+            '_sessionTOKEN': _sessionToken,
+          },
+          options: Options(contentType: Headers.formUrlEncodedContentType),
+        );
+      }
+    }
+
+    return res24.statusCode == 200;
+  }
+
+  @override
+  Future<bool> applyDnsFilter(DnsFilterProfile profile) async {
+    if (_isClassicGch) {
+      return _postGchForm('/getpage.gch?pid=1002&nextpage=net_dhcp_dynamic_t.gch', {
+        'IF_ACTION': 'apply',
+        'DNSServer1': profile.primaryDns,
+        'DNSServer2': profile.secondaryDns,
+        'SerEnable': '1',
+      });
+    }
+
+    final res = await _dio.post<String>(
+      '/?_type=menuData&_tag=localnet_lan_dhcp_lua.lua',
+      data: {
+        'IF_ACTION': 'Apply',
+        'DnsServerSource': profile.blocksAdultContent ? '1' : '0',
+        'DNSServer1': profile.primaryDns,
+        'DNSServer2': profile.secondaryDns,
+        '_sessionTOKEN': _sessionToken,
+      },
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    return res.statusCode == 200;
+  }
+
+  @override
+  Future<void> logout() async {
+    try {
+      await _dio.post('/?_type=loginData&_tag=logout_entry', data: {'IF_LogOff': '1'});
+    } catch (_) {}
+  }
+
+  String? _extractXmlParam(String xml, String paramName) {
+    final regex = RegExp('<ParaName>$paramName</ParaName>\\s*<ParaValue>(.*?)</ParaValue>');
+    return regex.firstMatch(xml)?.group(1);
+  }
+}
