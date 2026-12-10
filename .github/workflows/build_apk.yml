@@ -1,0 +1,102 @@
+name: Build & Release Hares Al-Shabaka APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'رقم الإصدار الجديد (مثال: 1.0.0 أو 1.0.1 أو 1.2.0) — اتركه فارغاً للبناء التجريبي فقط'
+        required: false
+        default: ''
+      release_notes:
+        description: 'ملاحظات الإصدار (ما الجديد في هذا التحديث؟)'
+        required: false
+        default: 'إصدار جديد من تطبيق حارس الشبكة للتحكم في راوتر الإنترنت المنزلي.'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Version
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+            echo "tag=$TAG" >> $GITHUB_OUTPUT
+            echo "ver=$VER" >> $GITHUB_OUTPUT
+            echo "should_release=true" >> $GITHUB_OUTPUT
+          elif [[ -n "${{ github.event.inputs.release_version }}" ]]; then
+            RAW="${{ github.event.inputs.release_version }}"
+            VER="${RAW#v}"
+            echo "tag=v$VER" >> $GITHUB_OUTPUT
+            echo "ver=$VER" >> $GITHUB_OUTPUT
+            echo "should_release=true" >> $GITHUB_OUTPUT
+          else
+            echo "tag=dev" >> $GITHUB_OUTPUT
+            echo "ver=1.0.0" >> $GITHUB_OUTPUT
+            echo "should_release=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android project structure
+        run: |
+          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak
+          flutter create . --platforms=android --org com.hares.alshabaka --project-name hares_alshabaka
+          cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate app launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build Release APK
+        run: flutter build apk --release --build-name=${{ steps.version.outputs.ver }}
+
+      - name: Rename APK with version
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk Hares-AlShabaka-${{ steps.version.outputs.tag }}.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hares-AlShabaka-${{ steps.version.outputs.tag }}
+          path: Hares-AlShabaka-${{ steps.version.outputs.tag }}.apk
+
+      - name: Create GitHub Release
+        if: steps.version.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "حارس الشبكة ${{ steps.version.outputs.tag }}"
+          body: |
+            ## إصدار حارس الشبكة ${{ steps.version.outputs.tag }}
+            ${{ github.event.inputs.release_notes || 'تحديث رسمي لتطبيق حارس الشبكة للتحكم الكامل في راوتر الإنترنت المنزلي.' }}
+
+            **المطور:** أنس محمد (Anas Mohamed)
+            **الملف المرفق:** حمل ملف `Hares-AlShabaka-${{ steps.version.outputs.tag }}.apk` وثبّته مباشرة على هاتفك الأندرويد.
+          files: Hares-AlShabaka-${{ steps.version.outputs.tag }}.apk
