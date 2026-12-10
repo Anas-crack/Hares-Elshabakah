@@ -12,9 +12,7 @@ class DevicesScreen extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('حظر الجهاز نهائياً'),
         content: Text(
-          'هل تريد طرد وحظر الجهاز "${device.name}" (${device.macAddress})؟
-
-لن يتمكن من الاتصال بالشبكة (واي فاي أو إيثرنت) مرة أخرى حتى لو كان يعرف كلمة المرور.',
+          'هل تريد طرد وحظر الجهاز "${device.name}" (${device.macAddress})؟\n\nلن يتمكن من الاتصال بالشبكة (واي فاي أو إيثرنت) مرة أخرى حتى لو كان يعرف كلمة المرور.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
@@ -51,8 +49,7 @@ class DevicesScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'نوع الاتصال: ${device.band}
-الاستهلاك الحالي: ${device.usedGb.toStringAsFixed(2)} جيجابايت',
+              'نوع الاتصال: ${device.band}\nالاستهلاك الحالي: ${device.usedGb.toStringAsFixed(2)} جيجابايت',
               style: TextStyle(fontSize: 13, color: Colors.blueGrey.shade200),
             ),
             const SizedBox(height: 14),
@@ -195,7 +192,6 @@ class _ConnectedDeviceList extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                // قسم حصة الجيجابايت
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
