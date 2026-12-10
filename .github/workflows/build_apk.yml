@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'رقم الإصدار الجديد (مثال: 1.0.0 أو 1.0.1 أو 1.2.0) — اتركه فارغاً للبناء التجريبي فقط'
+        description: 'رقم الإصدار الجديد (مثال: 1.0.2 أو 1.0.3) — اتركه فارغاً للبناء التجريبي فقط'
         required: false
-        default: ''
+        default: '1.0.2'
       release_notes:
         description: 'ملاحظات الإصدار (ما الجديد في هذا التحديث؟)'
         required: false
-        default: 'إصدار جديد من تطبيق حارس الشبكة للتحكم في راوتر الإنترنت المنزلي.'
+        default: 'إصدار 1.0.2: إصلاح الاتصال بالراوترات (HTTPS/SSL)، إضافة نظام التحديث التلقائي OTA، وإضافة جسر التحكم المباشر بالراوتر.'
 
 permissions:
   contents: write
@@ -44,8 +44,8 @@ jobs:
             echo "ver=$VER" >> $GITHUB_OUTPUT
             echo "should_release=true" >> $GITHUB_OUTPUT
           else
-            echo "tag=dev" >> $GITHUB_OUTPUT
-            echo "ver=1.0.0" >> $GITHUB_OUTPUT
+            echo "tag=v1.0.2" >> $GITHUB_OUTPUT
+            echo "ver=1.0.2" >> $GITHUB_OUTPUT
             echo "should_release=false" >> $GITHUB_OUTPUT
           fi
 
@@ -74,8 +74,12 @@ jobs:
       - name: Generate app launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Build Release APK
-        run: flutter build apk --release --build-name=${{ steps.version.outputs.ver }}
+      - name: Build Release APK with Auto OTA Repo
+        run: |
+          flutter build apk --release \
+            --build-name=${{ steps.version.outputs.ver }} \
+            --dart-define=GITHUB_REPO=${{ github.repository }} \
+            --dart-define=APP_VERSION=${{ steps.version.outputs.ver }}
 
       - name: Rename APK with version
         run: |
