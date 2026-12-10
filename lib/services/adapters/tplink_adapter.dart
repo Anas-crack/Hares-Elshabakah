@@ -44,12 +44,7 @@ class TpLinkAdapter extends RouterAdapter {
     try {
       final res = await _dio.post<String>(
         '/cgi?5',
-        data: '[LAN_HOST_ENTRY#0,0,0,0,0,0#0,0,0,0,0,0]0,4
-IPAddress
-MACAddress
-hostName
-active
-',
+        data: '[LAN_HOST_ENTRY#0,0,0,0,0,0#0,0,0,0,0,0]0,4\r\nIPAddress\r\nMACAddress\r\nhostName\r\nactive\r\n',
         options: Options(contentType: 'text/plain'),
       );
       final text = res.data ?? '';
@@ -86,11 +81,7 @@ active
   Future<void> blockDeviceByMac(String macAddress, {String? deviceName}) async {
     await _dio.post(
       '/cgi?3',
-      data: '[LAN_WLAN_MACTABLEENTRY#0,0,0,0,0,0#1,1,0,0,0,0]0,3
-enabled=1
-MACAddress=${macAddress.toUpperCase()}
-description=${deviceName ?? "Blocked"}
-',
+      data: '[LAN_WLAN_MACTABLEENTRY#0,0,0,0,0,0#1,1,0,0,0,0]0,3\r\nenabled=1\r\nMACAddress=${macAddress.toUpperCase()}\r\ndescription=${deviceName ?? "Blocked"}\r\n',
       options: Options(contentType: 'text/plain'),
     );
   }
@@ -99,9 +90,7 @@ description=${deviceName ?? "Blocked"}
   Future<void> unblockDeviceByMac(String macAddress) async {
     await _dio.post(
       '/cgi?4',
-      data: '[LAN_WLAN_MACTABLEENTRY#0,0,0,0,0,0#1,1,0,0,0,0]0,1
-MACAddress=${macAddress.toUpperCase()}
-',
+      data: '[LAN_WLAN_MACTABLEENTRY#0,0,0,0,0,0#1,1,0,0,0,0]0,1\r\nMACAddress=${macAddress.toUpperCase()}\r\n',
       options: Options(contentType: 'text/plain'),
     );
   }
@@ -110,12 +99,7 @@ MACAddress=${macAddress.toUpperCase()}
   Future<void> updateWifiConfig(WifiConfig config) async {
     await _dio.post(
       '/cgi?2',
-      data: '[LAN_WLAN#1,1,0,0,0,0#0,0,0,0,0,0]0,4
-enable=${config.band24.enabled ? 1 : 0}
-SSID=${config.band24.ssid}
-X_TP_PreSharedKey=${config.band24.password}
-maxBitRate=${config.band24.maxClients}
-',
+      data: '[LAN_WLAN#1,1,0,0,0,0#0,0,0,0,0,0]0,4\r\nenable=${config.band24.enabled ? 1 : 0}\r\nSSID=${config.band24.ssid}\r\nX_TP_PreSharedKey=${config.band24.password}\r\nmaxBitRate=${config.band24.maxClients}\r\n',
       options: Options(contentType: 'text/plain'),
     );
   }
@@ -125,9 +109,7 @@ maxBitRate=${config.band24.maxClients}
     final dnsValue = profile.blocksAdultContent ? '${profile.primaryDns},${profile.secondaryDns}' : '0.0.0.0,0.0.0.0';
     await _dio.post(
       '/cgi?2',
-      data: '[LAN_HOST_CFG#1,0,0,0,0,0#0,0,0,0,0,0]0,1
-DNSServers=$dnsValue
-',
+      data: '[LAN_HOST_CFG#1,0,0,0,0,0#0,0,0,0,0,0]0,1\r\nDNSServers=$dnsValue\r\n',
       options: Options(contentType: 'text/plain'),
     );
   }
